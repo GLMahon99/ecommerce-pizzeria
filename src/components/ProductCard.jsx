@@ -78,7 +78,7 @@ const ProductCard = ({ product, index = 0 }) => {
                         {precioPromo != null ? (
                             <>
                                 <span className="block text-xs sm:text-sm font-semibold text-muted line-through">${parseFloat(currentPrice).toLocaleString()}</span>
-                                <span className="text-red-700">${precioPromo.toLocaleString()}</span>
+                                <span className="text-brand">${precioPromo.toLocaleString()}</span>
                             </>
                         ) : (
                             <>${parseFloat(currentPrice).toLocaleString()}</>
@@ -86,9 +86,9 @@ const ProductCard = ({ product, index = 0 }) => {
                     </span>
                 </div>
                 {promo && (
-                    <p className="inline-flex flex-wrap items-center gap-x-1.5 self-start text-xs sm:text-[13px] font-bold text-red-700 bg-red-50 border border-red-100 rounded-lg px-2.5 py-1 mb-2">
+                    <p className="inline-flex flex-wrap items-center gap-x-1.5 self-start text-xs sm:text-[13px] font-bold text-brand bg-brand/10 border border-brand/20 rounded-lg px-2.5 py-1 mb-2">
                         <span>{promo.tipo === 'NXM' ? `Llevá ${promo.lleva} y pagá ${promo.paga}` : promo.nombre}</span>
-                        {promo.fecha_hasta && <span className="font-medium text-red-700/80">· hasta el {promo.fecha_hasta.split('-').reverse().slice(0, 2).join('/')}</span>}
+                        {promo.fecha_hasta && <span className="font-medium opacity-80">· hasta el {promo.fecha_hasta.split('-').reverse().slice(0, 2).join('/')}</span>}
                     </p>
                 )}
 
