@@ -61,19 +61,26 @@ const GrupoOpciones = ({ titulo, regla, opciones, value, onChange, max, unica = 
 
 const nombresDe = (lista, ids) => lista.filter(o => ids.includes(o.id)).map(o => o.nombre);
 
+const UNIDAD_VACIA = { gustos: [], toppings: [], aderezos: [], guarnicion: [], carnes: 0, observacion: '' };
+
 /**
  * Ventana para armar un helado (gustos) o una hamburguesa (guarnición, toppings, aderezos, carne extra),
  * con aclaración opcional y cantidad.
  */
 const ArmarProductoSheet = ({ product, onClose }) => {
     const { addToCart } = useCart();
-    const [gustos, setGustos] = useState([]);
-    const [toppings, setToppings] = useState([]);
-    const [aderezos, setAderezos] = useState([]);
-    const [guarnicion, setGuarnicion] = useState([]);
-    const [carnes, setCarnes] = useState(0);
-    const [observacion, setObservacion] = useState('');
-    const [cantidad, setCantidad] = useState(1);
+    // Una configuración por unidad (pote / hamburguesa): cada una se arma por separado
+    const [unidades, setUnidades] = useState([UNIDAD_VACIA]);
+    const [actual, setActual] = useState(0);
+    const cantidad = unidades.length;
+    const u = unidades[actual];
+    const setU = (patch) => setUnidades(prev => prev.map((x, i) => (i === actual ? { ...x, ...patch } : x)));
+    const cambiarCantidad = (n) => {
+        const nueva = Math.min(99, Math.max(1, n));
+        setUnidades(prev => (nueva <= prev.length ? prev.slice(0, nueva) : [...prev, ...Array.from({ length: nueva - prev.length }, () => UNIDAD_VACIA)]));
+        setActual(a => Math.min(a, nueva - 1));
+    };
+    const copiarAnterior = () => setUnidades(prev => prev.map((x, i) => (i === actual ? { ...prev[actual - 1] } : x)));
     const closeRef = useRef(null);
     const onCloseRef = useRef(onClose);
 
@@ -98,43 +105,57 @@ const ArmarProductoSheet = ({ product, onClose }) => {
     const helado = product.helado;
     const burger = product.hamburguesa;
 
-    // Precio unitario y validación de lo obligatorio
-    let precio = Number(product.precio);
-    let faltante = null;
-    const detalleTexto = [];
-    if (esHelado) {
-        if (gustos.length < 1) faltante = 'Elegí al menos un gusto';
-        if (gustos.length) detalleTexto.push(`Gustos: ${nombresDe(helado.gustos, gustos).join(', ')}`);
-    } else {
-        const g = burger.guarniciones.find(o => o.id === guarnicion[0]);
-        precio += (g?.precio_extra || 0) + carnes * burger.precio_carne_extra;
-        if (burger.guarniciones.length > 0 && !g) faltante = 'Elegí la guarnición';
-        if (g) detalleTexto.push(`Guarnición: ${g.nombre}`);
-        if (toppings.length) detalleTexto.push(`Toppings: ${nombresDe(burger.toppings, toppings).join(', ')}`);
-        if (aderezos.length) detalleTexto.push(`Aderezos: ${nombresDe(burger.aderezos, aderezos).join(', ')}`);
-        if (carnes > 0) detalleTexto.push(`Carne extra: +${carnes}`);
-    }
-    precio = Math.round(precio * 100) / 100;
+    const etiqueta = esHelado ? 'Pote' : 'Hamburguesa';
+
+    // Precio, validación y detalle de una unidad
+    const describir = (x) => {
+        let precio = Number(product.precio);
+        let faltante = null;
+        const detalleTexto = [];
+        if (esHelado) {
+            if (x.gustos.length < 1) faltante = 'Elegí al menos un gusto';
+            if (x.gustos.length) detalleTexto.push(`Gustos: ${nombresDe(helado.gustos, x.gustos).join(', ')}`);
+        } else {
+            const g = burger.guarniciones.find(o => o.id === x.guarnicion[0]);
+            precio += (g?.precio_extra || 0) + x.carnes * burger.precio_carne_extra;
+            if (burger.guarniciones.length > 0 && !g) faltante = 'Elegí la guarnición';
+            if (g) detalleTexto.push(`Guarnición: ${g.nombre}`);
+            if (x.toppings.length) detalleTexto.push(`Toppings: ${nombresDe(burger.toppings, x.toppings).join(', ')}`);
+            if (x.aderezos.length) detalleTexto.push(`Aderezos: ${nombresDe(burger.aderezos, x.aderezos).join(', ')}`);
+            if (x.carnes > 0) detalleTexto.push(`Carne extra: +${x.carnes}`);
+        }
+        precio = Math.round(precio * 100) / 100;
+        return { precio, faltante, detalleTexto };
+    };
+
+    const descripciones = unidades.map(describir);
+    const idxFalta = descripciones.findIndex(d => d.faltante);
+    const faltante = idxFalta === -1 ? null : (cantidad > 1 ? `${etiqueta} ${idxFalta + 1}: ${descripciones[idxFalta].faltante}` : descripciones[idxFalta].faltante);
+    const totalPrecio = Math.round(descripciones.reduce((s, d) => s + d.precio, 0) * 100) / 100;
 
     const agregar = () => {
         if (faltante) return;
-        const obs = observacion.trim().slice(0, 150);
-        const clave = esHelado
-            ? `g${[...gustos].sort().join('.')}`
-            : `gu${guarnicion.join('')}-t${[...toppings].sort().join('.')}-a${[...aderezos].sort().join('.')}-c${carnes}`;
-        addToCart({
-            ...product,
-            precio,
-            tamano: null,
-            gustos: esHelado ? gustos : undefined,
-            toppings: esHelado ? undefined : toppings,
-            aderezos: esHelado ? undefined : aderezos,
-            guarnicion: esHelado ? undefined : (guarnicion[0] ?? null),
-            carnes_extra: esHelado ? undefined : carnes,
-            observacion: obs || undefined,
-            detalleTexto,
-            cartItemId: `${product.id_producto}-${clave}${obs ? `#obs:${obs.toLowerCase()}` : ''}`
-        }, cantidad);
+        // Cada unidad va como línea propia; las idénticas se juntan solas en el carrito (mismo cartItemId)
+        unidades.forEach((x, i) => {
+            const { precio, detalleTexto } = descripciones[i];
+            const obs = x.observacion.trim().slice(0, 150);
+            const clave = esHelado
+                ? `g${[...x.gustos].sort().join('.')}`
+                : `gu${x.guarnicion.join('')}-t${[...x.toppings].sort().join('.')}-a${[...x.aderezos].sort().join('.')}-c${x.carnes}`;
+            addToCart({
+                ...product,
+                precio,
+                tamano: null,
+                gustos: esHelado ? x.gustos : undefined,
+                toppings: esHelado ? undefined : x.toppings,
+                aderezos: esHelado ? undefined : x.aderezos,
+                guarnicion: esHelado ? undefined : (x.guarnicion[0] ?? null),
+                carnes_extra: esHelado ? undefined : x.carnes,
+                observacion: obs || undefined,
+                detalleTexto,
+                cartItemId: `${product.id_producto}-${clave}${obs ? `#obs:${obs.toLowerCase()}` : ''}`
+            }, 1);
+        });
         onClose();
     };
 
@@ -160,15 +181,39 @@ const ArmarProductoSheet = ({ product, onClose }) => {
                 </div>
 
                 <div className="overflow-y-auto px-6 py-4 space-y-6 flex-1">
+                    {cantidad > 1 && (
+                        <div className="flex items-center gap-2">
+                            <div role="tablist" aria-label={`${etiqueta}s`} className="flex gap-2 overflow-x-auto flex-1 -mx-1 px-1 py-1">
+                                {unidades.map((_, i) => (
+                                    <button
+                                        key={i}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={i === actual}
+                                        onClick={() => setActual(i)}
+                                        className={`press shrink-0 h-9 px-4 rounded-full text-sm font-semibold border-2 transition-colors ${i === actual ? 'bg-brand border-brand text-on-brand' : descripciones[i].faltante ? 'border-brand/40 text-brand' : 'border-line text-brand-secondary'}`}
+                                    >
+                                        {etiqueta} {i + 1}
+                                    </button>
+                                ))}
+                            </div>
+                            {actual > 0 && (
+                                <button type="button" onClick={copiarAnterior} className="press shrink-0 h-9 px-3 rounded-full text-xs font-semibold text-brand-secondary bg-surface-2">
+                                    Igual al anterior
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     {esHelado && (
                         <GrupoOpciones
                             titulo="Gustos"
-                            regla={`${gustos.length}/${helado.max_gustos} · elegí hasta ${helado.max_gustos}`}
+                            regla={`${u.gustos.length}/${helado.max_gustos} · elegí hasta ${helado.max_gustos}`}
                             opciones={helado.gustos}
-                            value={gustos}
-                            onChange={setGustos}
+                            value={u.gustos}
+                            onChange={(v) => setU({ gustos: v })}
                             max={helado.max_gustos}
-                            falta={gustos.length < 1}
+                            falta={u.gustos.length < 1}
                         />
                     )}
 
@@ -177,21 +222,21 @@ const ArmarProductoSheet = ({ product, onClose }) => {
                             titulo="Guarnición"
                             regla="Obligatorio · elegí 1"
                             opciones={burger.guarniciones}
-                            value={guarnicion}
-                            onChange={setGuarnicion}
+                            value={u.guarnicion}
+                            onChange={(v) => setU({ guarnicion: v })}
                             unica
                             conPrecio
-                            falta={guarnicion.length === 0}
+                            falta={u.guarnicion.length === 0}
                         />
                     )}
 
                     {!esHelado && burger.toppings.length > 0 && burger.max_toppings > 0 && (
                         <GrupoOpciones
                             titulo="Toppings"
-                            regla={`${toppings.length}/${burger.max_toppings} · opcional`}
+                            regla={`${u.toppings.length}/${burger.max_toppings} · opcional`}
                             opciones={burger.toppings}
-                            value={toppings}
-                            onChange={setToppings}
+                            value={u.toppings}
+                            onChange={(v) => setU({ toppings: v })}
                             max={burger.max_toppings}
                         />
                     )}
@@ -199,10 +244,10 @@ const ArmarProductoSheet = ({ product, onClose }) => {
                     {!esHelado && burger.aderezos.length > 0 && burger.max_aderezos > 0 && (
                         <GrupoOpciones
                             titulo="Aderezos"
-                            regla={`${aderezos.length}/${burger.max_aderezos} · opcional`}
+                            regla={`${u.aderezos.length}/${burger.max_aderezos} · opcional`}
                             opciones={burger.aderezos}
-                            value={aderezos}
-                            onChange={setAderezos}
+                            value={u.aderezos}
+                            onChange={(v) => setU({ aderezos: v })}
                             max={burger.max_aderezos}
                         />
                     )}
@@ -214,9 +259,9 @@ const ArmarProductoSheet = ({ product, onClose }) => {
                                 <p className="text-xs text-muted">+${burger.precio_carne_extra.toLocaleString()} cada una · hasta {burger.max_carnes_extra}</p>
                             </div>
                             <div className="flex items-center bg-surface-2 rounded-xl">
-                                <button type="button" onClick={() => setCarnes(c => Math.max(0, c - 1))} aria-label="Quitar carne" className="press w-10 h-10 flex items-center justify-center text-brand-secondary"><Minus size={15} /></button>
-                                <span className="tabular font-bold w-7 text-center">+{carnes}</span>
-                                <button type="button" onClick={() => setCarnes(c => Math.min(burger.max_carnes_extra, c + 1))} aria-label="Sumar carne" className="press w-10 h-10 flex items-center justify-center text-brand-secondary"><Plus size={15} /></button>
+                                <button type="button" onClick={() => setU({ carnes: Math.max(0, u.carnes - 1) })} aria-label="Quitar carne" className="press w-10 h-10 flex items-center justify-center text-brand-secondary"><Minus size={15} /></button>
+                                <span className="tabular font-bold w-7 text-center">+{u.carnes}</span>
+                                <button type="button" onClick={() => setU({ carnes: Math.min(burger.max_carnes_extra, u.carnes + 1) })} aria-label="Sumar carne" className="press w-10 h-10 flex items-center justify-center text-brand-secondary"><Plus size={15} /></button>
                             </div>
                         </section>
                     )}
@@ -227,8 +272,8 @@ const ArmarProductoSheet = ({ product, onClose }) => {
                             id="armar-obs"
                             rows={2}
                             maxLength={150}
-                            value={observacion}
-                            onChange={(e) => setObservacion(e.target.value)}
+                            value={u.observacion}
+                            onChange={(e) => setU({ observacion: e.target.value })}
                             placeholder={esHelado ? 'Ej: poné el chocolate abajo' : 'Ej: sin cebolla'}
                             className="mt-2 w-full bg-white border border-line px-4 py-3 rounded-xl outline-none text-base text-brand-secondary placeholder:text-stone-400 focus:border-brand focus:ring-2 focus:ring-brand/20 resize-none"
                         />
@@ -237,9 +282,9 @@ const ArmarProductoSheet = ({ product, onClose }) => {
 
                 <div className="px-6 pt-4 pb-5 border-t border-line flex items-center gap-3 shrink-0 pb-safe">
                     <div className="flex items-center bg-surface-2 rounded-xl">
-                        <button type="button" onClick={() => setCantidad(c => Math.max(1, c - 1))} aria-label="Quitar uno" className="press w-11 h-12 flex items-center justify-center text-brand-secondary"><Minus size={16} /></button>
+                        <button type="button" onClick={() => cambiarCantidad(cantidad - 1)} aria-label="Quitar uno" className="press w-11 h-12 flex items-center justify-center text-brand-secondary"><Minus size={16} /></button>
                         <span className="tabular font-bold w-6 text-center">{cantidad}</span>
-                        <button type="button" onClick={() => setCantidad(c => Math.min(99, c + 1))} aria-label="Agregar uno más" className="press w-11 h-12 flex items-center justify-center text-brand-secondary"><Plus size={16} /></button>
+                        <button type="button" onClick={() => cambiarCantidad(cantidad + 1)} aria-label="Agregar uno más" className="press w-11 h-12 flex items-center justify-center text-brand-secondary"><Plus size={16} /></button>
                     </div>
                     <button
                         type="button"
@@ -247,7 +292,7 @@ const ArmarProductoSheet = ({ product, onClose }) => {
                         disabled={!!faltante}
                         className="press flex-1 bg-brand hover:bg-brand-hover text-on-brand h-12 rounded-xl font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                        {faltante || `Agregar · $${(precio * cantidad).toLocaleString()}`}
+                        {faltante || `Agregar · $${totalPrecio.toLocaleString()}`}
                     </button>
                 </div>
             </div>
