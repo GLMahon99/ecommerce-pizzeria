@@ -8,7 +8,7 @@ import { initMercadoPago, Wallet } from '@mercadopago/sdk-react';
 import { getBuyer, saveBuyer, addOrderToken } from '../utils/guestStore';
 import { textoTamano } from '../utils/producto';
 
-const EMPTY_ADDRESS = { calle: '', altura: '', piso: '', depto: '', cp: '', observaciones: '' };
+const EMPTY_ADDRESS = { calle: '', altura: '', piso: '', depto: '', cp: '', ciudad: '', observaciones: '' };
 
 const inputClass = 'w-full bg-white border border-line px-4 h-12 rounded-xl outline-none transition-colors text-base text-brand-secondary placeholder:text-stone-400 focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:opacity-60 disabled:bg-surface-2';
 
@@ -60,10 +60,16 @@ const Checkout = () => {
     const metodoPago = aceptaTransferencia ? pagoElegido : 'mercadopago';
     const esTransferencia = metodoPago === 'transferencia';
 
+    // Envíos con PedidosYa: el precio lo cotiza PedidosYa para la dirección (o es gratis si el local lo bonifica)
+    const conPedidosYa = deliveryMethod === 'delivery' && tenant?.envio_proveedor === 'pedidosya';
+    const [cotizacion, setCotizacion] = useState({ estado: 'idle', envio: null, minutos: null, mensaje: '' });
+
     let shippingCost = deliveryMethod === 'takeaway' ? 0 : Number(tenant?.costo_envio || 0);
     if (deliveryMethod !== 'takeaway' && tenant?.envio_gratis_desde && total >= Number(tenant.envio_gratis_desde)) {
         shippingCost = 0;
     }
+    if (conPedidosYa) shippingCost = cotizacion.estado === 'ok' ? Number(cotizacion.envio || 0) : 0;
+    const envioPendiente = conPedidosYa && cotizacion.estado !== 'ok';
     // Descuento por transferencia sobre los productos con promociones (no sobre el envío); el total definitivo lo calcula el servidor
     const descuentoTransferencia = esTransferencia ? Math.round(total * descuentoPct) / 100 : 0;
     const finalTotal = Math.round((total - descuentoTransferencia + shippingCost) * 100) / 100;
@@ -85,6 +91,40 @@ const Checkout = () => {
         }
     }, [tenant?.slug]);
 
+    // PedidosYa: la ciudad arranca con la del local (casi siempre es la misma)
+    useEffect(() => {
+        if (tenant?.envio_proveedor === 'pedidosya' && tenant?.ciudad) {
+            setAddress((prev) => (prev.ciudad ? prev : { ...prev, ciudad: tenant.ciudad }));
+        }
+    }, [tenant?.envio_proveedor, tenant?.ciudad]);
+
+    // PedidosYa: cotizar el envío cuando la dirección está completa (con una pausa para no cotizar cada tecla)
+    const ciudadEnvio = (address.ciudad || '').trim();
+    const calleEnvio = address.calle.trim();
+    const alturaEnvio = address.altura.trim();
+    useEffect(() => {
+        if (!conPedidosYa) return;
+        if (!calleEnvio || !alturaEnvio || !ciudadEnvio) {
+            setCotizacion({ estado: 'idle', envio: null, minutos: null, mensaje: '' });
+            return;
+        }
+        let cancelado = false;
+        setCotizacion((prev) => ({ ...prev, estado: 'cotizando', mensaje: '' }));
+        const timer = setTimeout(async () => {
+            try {
+                const { data } = await api.post('/envios/cotizar', {
+                    direccion: { ...address, ciudad: ciudadEnvio },
+                    subtotal: total
+                });
+                if (!cancelado) setCotizacion({ estado: 'ok', envio: data.envio, minutos: data.minutos, mensaje: '' });
+            } catch (err) {
+                if (!cancelado) setCotizacion({ estado: 'error', envio: null, minutos: null, mensaje: err.response?.data?.message || 'No pudimos calcular el envío.' });
+            }
+        }, 700);
+        return () => { cancelado = true; clearTimeout(timer); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [conPedidosYa, calleEnvio, alturaEnvio, ciudadEnvio, address.piso, address.depto, total]);
+
     // Si el carrito está vacío, lo mandamos al Home
     useEffect(() => {
         if (cart.length === 0) {
@@ -101,7 +141,11 @@ const Checkout = () => {
         if (buyer.nombre.trim().length < 2) return 'Ingresá tu nombre completo.';
         if (buyer.telefono.replace(/\D/g, '').length < 8) return 'Ingresá un celular válido.';
         if (buyer.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email.trim())) return 'El email no es válido.';
-        if (!isTakeaway) {
+        if (conPedidosYa) {
+            if (!calleEnvio || !alturaEnvio || !ciudadEnvio) return 'Completá calle, altura y ciudad.';
+            if (cotizacion.estado === 'cotizando') return 'Estamos calculando el envío, esperá un segundo.';
+            if (cotizacion.estado !== 'ok') return cotizacion.mensaje || 'No pudimos calcular el envío a tu dirección.';
+        } else if (!isTakeaway) {
             if (!address.calle.trim() || !address.altura.trim() || !address.cp.trim()) {
                 return 'Completá calle, altura y código postal.';
             }
@@ -138,6 +182,7 @@ const Checkout = () => {
                 metodo_pago: metodoPago,
                 direccion: isTakeaway ? undefined : address,
                 descuento_promociones_esperado: descuentoPromos,
+                envio_cotizado: conPedidosYa ? cotizacion.envio : undefined,
                 items: cart.map((item) => ({
                     id_producto: item.id_producto,
                     cantidad: item.quantity,
@@ -171,6 +216,10 @@ const Checkout = () => {
             // Una promoción cambió o venció mientras compraba: se actualizan los precios para que revise el total
             if (err.response?.data?.code === 'PROMO_CAMBIO') refreshPromos();
             if (['LOCAL_CERRADO', 'METODO_NO_DISPONIBLE', 'METODO_PAGO_NO_DISPONIBLE'].includes(err.response?.data?.code)) refreshEstado();
+            // El envío de PedidosYa cambió de precio: mostramos el nuevo total y el comprador confirma de nuevo
+            if (err.response?.data?.code === 'PRECIO_ENVIO_CAMBIO') {
+                setCotizacion((prev) => ({ ...prev, estado: 'ok', envio: err.response.data.envio }));
+            }
             setError(err.response?.data?.message || 'Hubo un error al procesar tu pedido.');
         } finally {
             setLoading(false);
@@ -268,10 +317,16 @@ const Checkout = () => {
                                     <input type="text" placeholder="742" disabled={locked} className={`${inputClass} tabular`}
                                         value={address.altura} onChange={setAddressField('altura')} />
                                 </Field>
-                                <Field label="Código postal">
+                                <Field label={conPedidosYa ? 'Código postal (opcional)' : 'Código postal'}>
                                     <input type="text" inputMode="numeric" autoComplete="postal-code" placeholder="1602" disabled={locked} className={`${inputClass} tabular`}
                                         value={address.cp} onChange={(e) => setAddress({ ...address, cp: e.target.value.replace(/\D/g, '') })} />
                                 </Field>
+                                {conPedidosYa && (
+                                    <Field label="Ciudad" className="col-span-2">
+                                        <input type="text" autoComplete="address-level2" placeholder={tenant?.ciudad || 'Ciudad'} disabled={locked} className={inputClass}
+                                            value={address.ciudad || ''} onChange={setAddressField('ciudad')} />
+                                    </Field>
+                                )}
                                 <Field label="Piso (opcional)">
                                     <input type="text" placeholder="3" disabled={locked} className={inputClass}
                                         value={address.piso} onChange={setAddressField('piso')} />
@@ -285,6 +340,15 @@ const Checkout = () => {
                                         value={address.observaciones} onChange={setAddressField('observaciones')} />
                                 </Field>
                             </div>
+                            {conPedidosYa && (
+                                <p role="status" aria-live="polite" className={`mt-3 flex items-center gap-2 text-sm ${cotizacion.estado === 'error' ? 'text-red-700' : 'text-muted'}`}>
+                                    <Bike size={16} className={cotizacion.estado === 'error' ? 'text-red-600' : 'text-brand'} aria-hidden="true" />
+                                    {cotizacion.estado === 'idle' && 'Te lo lleva un repartidor de PedidosYa. Completá la dirección para calcular el envío.'}
+                                    {cotizacion.estado === 'cotizando' && 'Calculando el envío con PedidosYa…'}
+                                    {cotizacion.estado === 'ok' && `Envío con PedidosYa${cotizacion.minutos ? ` · llega en unos ${cotizacion.minutos} min` : ''}.`}
+                                    {cotizacion.estado === 'error' && cotizacion.mensaje}
+                                </p>
+                            )}
                         </section>
                     )}
 
@@ -388,8 +452,10 @@ const Checkout = () => {
                         {aceptaDelivery && (
                             <div className="flex justify-between text-muted">
                                 <span>Envío</span>
-                                <span className={`tabular ${shippingCost === 0 ? 'text-green-700 font-semibold' : ''}`}>
-                                    {shippingCost === 0 ? 'Gratis' : `$${shippingCost.toLocaleString()}`}
+                                <span className={`tabular ${!envioPendiente && shippingCost === 0 ? 'text-green-700 font-semibold' : ''}`}>
+                                    {envioPendiente
+                                        ? (cotizacion.estado === 'cotizando' ? 'Calculando…' : 'A calcular')
+                                        : shippingCost === 0 ? 'Gratis' : `$${shippingCost.toLocaleString()}`}
                                 </span>
                             </div>
                         )}

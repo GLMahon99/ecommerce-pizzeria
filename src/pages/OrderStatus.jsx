@@ -90,6 +90,23 @@ const OrderStatus = () => {
 
     const currentStepIndex = getStepIndex();
 
+    // Envío con PedidosYa: estado del repartidor y link para seguirlo en el mapa
+    const envioPya = !isTakeaway && orderData?.envio?.proveedor === 'pedidosya' ? orderData.envio : null;
+    const TEXTO_PYA = {
+        CONFIRMED: 'Buscando un repartidor de PedidosYa',
+        IN_PROGRESS: 'Un repartidor de PedidosYa va a buscar tu pedido',
+        NEAR_PICKUP: 'El repartidor está llegando al local',
+        PICKED_UP: 'El repartidor ya tiene tu pedido',
+        NEAR_DROPOFF: 'El repartidor está llegando',
+        COMPLETED: 'Pedido entregado'
+    };
+    const textoPya = envioPya && (TEXTO_PYA[envioPya.estado]
+        || (envioPya.programado ? 'Pediremos un repartidor de PedidosYa cuando tu pedido esté casi listo' : 'Tu pedido viaja con PedidosYa'));
+    const enViajePya = envioPya && envioPya.tracking_url && !['COMPLETED', 'CANCELLED', 'REJECTED'].includes(envioPya.estado);
+    const horaEta = envioPya?.eta_entrega
+        ? new Date(envioPya.eta_entrega).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' })
+        : null;
+
 
     if (loading) {
         return (
@@ -150,6 +167,28 @@ const OrderStatus = () => {
                             <p className="text-muted">{steps[currentStepIndex].subtext}</p>
                         </div>
                     </div>
+
+                    {envioPya && (
+                        <div className="mt-6 rounded-xl bg-surface-2 p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:justify-between">
+                            <div className="flex items-start gap-3">
+                                <Bike size={20} className="text-brand shrink-0 mt-0.5" aria-hidden="true" />
+                                <div>
+                                    <p className="font-semibold text-brand-secondary">{textoPya}</p>
+                                    {horaEta && enViajePya && <p className="text-sm text-muted">Llegada estimada: <span className="tabular">{horaEta}</span></p>}
+                                </div>
+                            </div>
+                            {enViajePya && (
+                                <a
+                                    href={envioPya.tracking_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="press shrink-0 inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-brand text-on-brand font-semibold text-sm"
+                                >
+                                    <MapPin size={16} aria-hidden="true" /> Seguir al repartidor
+                                </a>
+                            )}
+                        </div>
+                    )}
 
                     <ol className="relative mt-8 space-y-7">
                         <div className="absolute left-[19px] top-3 bottom-3 w-px bg-line" aria-hidden="true" />
