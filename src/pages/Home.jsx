@@ -3,6 +3,7 @@ import { Clock, MapPin } from 'lucide-react';
 import CategoryBar from '../components/CategoryBar';
 import ProductCard from '../components/ProductCard';
 import PromoBanner from '../components/PromoBanner';
+import DecoracionTemporada from '../components/DecoracionTemporada';
 import { useTenant } from '../context/TenantContext';
 import { useCart } from '../context/CartContext';
 import { aplicaA } from '../utils/promos';
@@ -61,6 +62,7 @@ const Home = () => {
 
     return (
         <div className="pt-28 px-4 sm:px-6 max-w-6xl mx-auto min-h-screen">
+            <DecoracionTemporada />
             <header className={hayPortada ? 'pt-3 sm:pt-6 pb-5 sm:pb-8' : 'pt-3 sm:pt-10 pb-5 sm:pb-10 max-w-2xl'}>
                 {hayPortada ? (
                     <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-surface-2 aspect-[16/10] sm:aspect-[16/6] shadow-[0_1px_2px_rgb(60_40_10/0.06),0_12px_32px_-12px_rgb(60_40_10/0.25)]">
